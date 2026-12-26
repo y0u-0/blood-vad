@@ -1,0 +1,8 @@
+/// Silero VAD as a small module with no host imports. Only the native build uses the scheduler.
+Package {
+    name: "vad"
+    src: "."
+    caps: [.Scheduler]
+    test_caps: []
+    ffi: Ffi { symbols: ["vad_*"] }
+}

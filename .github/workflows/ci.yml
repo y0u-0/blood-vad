@@ -1,0 +1,65 @@
+name: CI
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS minutes cost ten times as much in a private repository.
+        os: ${{ fromJSON(github.event.repository.private && '["ubuntu-24.04", "ubuntu-24.04-arm"]' || '["ubuntu-24.04", "ubuntu-24.04-arm", "macos-15"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      BLOOD_VERSION: 0.0.24
+      SILERO_COMMIT: 446da2a
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: astral-sh/setup-uv@v6
+      - name: Install clang and wasm-ld
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update && sudo apt-get install -y clang-18 lld-18
+            echo "BLOOD_CC=/usr/bin/clang-18" >> "$GITHUB_ENV"
+            echo "BLOOD_WASM_CC=/usr/bin/clang-18" >> "$GITHUB_ENV"
+            echo "BLOOD_WASM_LD=/usr/bin/wasm-ld-18" >> "$GITHUB_ENV"
+          else
+            brew install llvm lld
+            echo "BLOOD_WASM_CC=$(brew --prefix llvm)/bin/clang" >> "$GITHUB_ENV"
+            echo "BLOOD_WASM_LD=$(brew --prefix lld)/bin/wasm-ld" >> "$GITHUB_ENV"
+          fi
+      - name: Install Blood
+        run: |
+          curl -fsSLo install.sh "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD_VERSION/tools/install/install.sh"
+          sh install.sh --version "$BLOOD_VERSION"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Get silero-vad
+        run: |
+          git clone --filter=blob:none https://github.com/snakers4/silero-vad vendor/silero-vad
+          git -C vendor/silero-vad checkout "$SILERO_COMMIT"
+      - run: uv run --no-project --with onnx python -I convert.py vendor/silero-vad/src/silero_vad/data/silero_vad.onnx build
+      - run: sh build.sh
+      - run: npm ci --ignore-scripts
+      - run: grep -m1 'model name' /proc/cpuinfo || lscpu | grep -m1 'Model name' || sysctl -n machdep.cpu.brand_string
+      - run: npm test
+      - run: npm run compare -- --time
+      - name: Use the packed package from an empty project
+        run: |
+          npm pack
+          mkdir consumer && cd consumer && npm init -y && npm install ../blood-vad-*.tgz
+          node ../scripts/smoke.mjs "$PWD"
+      - run: uv run --no-project --python 3.13 --with onnxruntime --with numpy python -I bench/native.py vendor/silero-vad --time
+      - name: Check the examples and floating-point flags
+        run: |
+          cc="${BLOOD_CC:-clang}"
+          "$cc" -Wall -Wextra -Werror examples/score.c -Ibuild -Lbuild -lvad -Wl,-rpath,"$PWD/build" -o build/score
+          head -c 20480 /dev/zero | build/score build/vad-16k.f32
+          "$cc" -Wall -Wextra -Werror test/float-traps.c -Ibuild -Lbuild -lvad -Wl,-rpath,"$PWD/build" -lm -o build/float-traps
+          build/float-traps
+          uv run --no-project --python 3.13 --with numpy python -I examples/vad.py build/libvad.* build/vad-16k.f32 test/speech-16k.wav | tail -1

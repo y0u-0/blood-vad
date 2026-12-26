@@ -1,0 +1,49 @@
+{
+  "name": "blood-vad",
+  "version": "0.1.0",
+  "description": "A very light Silero VAD for browsers and servers: 20 KB of WebAssembly, no ONNX Runtime.",
+  "keywords": [
+    "vad",
+    "voice-activity-detection",
+    "speech",
+    "silero",
+    "wasm",
+    "blood"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/y0u-0/blood-vad.git"
+  },
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./js/index.d.ts",
+      "default": "./js/index.js"
+    },
+    "./vad.wasm": "./build/vad.wasm",
+    "./vad-16k.f32": "./build/vad-16k.f32",
+    "./vad-8k.f32": "./build/vad-8k.f32"
+  },
+  "files": [
+    "js",
+    "build/vad.wasm",
+    "build/vad-16k.f32",
+    "build/vad-8k.f32",
+    "LICENSE",
+    "THIRD-PARTY-NOTICES.md"
+  ],
+  "scripts": {
+    "build": "sh build.sh",
+    "test": "node --test test/*.test.js",
+    "compare": "node bench/compare.mjs",
+    "prepack": "node scripts/check-package.mjs"
+  },
+  "devDependencies": {
+    "onnxruntime-web": "~1.31.1"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

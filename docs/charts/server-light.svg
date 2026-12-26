@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 228" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" role="img" aria-label="On a server, in Node">
+<text x="0" y="23" font-size="16" font-weight="600" fill="#1f2328">On a server, in Node</text>
+<text x="0" y="43" font-size="12" fill="#59636e">Time per 32 ms of live audio. Lower is better.</text>
+<rect x="524" y="13" width="11" height="11" rx="2" fill="#c1121f"/><text x="541" y="23" fill="#59636e">blood-vad</text><rect x="610" y="13" width="11" height="11" rx="2" fill="#afb8c1"/><text x="627" y="23" fill="#59636e">ONNX Runtime</text>
+<text x="176" y="86.5" text-anchor="end" fill="#1f2328">AMD EPYC 7763</text>
+<rect x="190" y="62" width="336.6" height="18" rx="3" fill="#afb8c1"/>
+<text x="534.6" y="75.5" fill="#59636e">344 µs</text>
+<rect x="190" y="84" width="31.1" height="18" rx="3" fill="#c1121f"/>
+<text x="229.1" y="97.5" fill="#59636e">31.8 µs<tspan dx="8" font-weight="600" fill="#c1121f">11x faster</tspan></text>
+<text x="176" y="144.5" text-anchor="end" fill="#1f2328">ARM Neoverse N2</text>
+<rect x="190" y="120" width="410.0" height="18" rx="3" fill="#afb8c1"/>
+<text x="608.0" y="133.5" fill="#59636e">419 µs</text>
+<rect x="190" y="142" width="33.6" height="18" rx="3" fill="#c1121f"/>
+<text x="231.6" y="155.5" fill="#59636e">34.3 µs<tspan dx="8" font-weight="600" fill="#c1121f">12x faster</tspan></text>
+<text x="176" y="202.5" text-anchor="end" fill="#1f2328">Apple M4 Pro</text>
+<rect x="190" y="178" width="137.0" height="18" rx="3" fill="#afb8c1"/>
+<text x="335.0" y="191.5" fill="#59636e">140 µs</text>
+<rect x="190" y="200" width="12.5" height="18" rx="3" fill="#c1121f"/>
+<text x="210.5" y="213.5" fill="#59636e">12.8 µs<tspan dx="8" font-weight="600" fill="#c1121f">11x faster</tspan></text>
+</svg>

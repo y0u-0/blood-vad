@@ -1,0 +1,170 @@
+/// Faster paths for native builds: four chunks at a time, many streams at a time, and several cores.
+/// WebAssembly has too few registers for the first two to pay, and no threads.
+namespace vad;
+
+/// Chunks each task handles: enough to outweigh handing them over, few enough to share evenly.
+const BATCH: u64 = 32
+/// Chunks scored before their memory is reused, so a long recording needs no more than a few MB.
+const TILE: u64 = 1024
+
+/// Four chunks encoded together, so that each weight is loaded once for all of them.
+struct Four {
+    audio: [f32; 2560]
+    mixes: [f32; 3096]
+    products: [f32; 3072]
+    gates: [f32; 2048]
+    work: Work
+}
+
+fn Four.new() -> Four {
+    Four { audio: [0.0; 2560], mixes: [0.0; 3096], products: [0.0; 3072], gates: [0.0; 2048], work: Work.new() }
+}
+
+const AUDIO_STEP: u64 = 640
+const MIX_STEP: u64 = 774
+const PRODUCT_STEP: u64 = PRODUCTS * CHANNELS
+
+/// Turns `f.audio` into `f.gates`, less the part that depends on each stream's state.
+fn Four.encode(mut f: Four, rate: Rate, wide: bool, model: [f32]) {
+    for i in 0..4 {
+        mix(rate, model, f.audio[i * AUDIO_STEP..(i + 1) * AUDIO_STEP], mut f.work, mut f.mixes[i * MIX_STEP..(i + 1) * MIX_STEP])
+    }
+    for j in 0..f.products.len() { f.products[j] = 0.0 }
+    let bins = rate.bins()
+    let size = bins * CHANNELS
+    for p in 0..PRODUCTS {
+        let weights = model[ENCODER_AT + p * size..ENCODER_AT + (p + 1) * size]
+        accumulate_four(weights, bins, 0, bins, f.mixes[p * bins..], MIX_STEP, CHANNELS, mut f.products[p * CHANNELS..], PRODUCT_STEP)
+    }
+    for i in 0..4 {
+        encode(rate, wide, model, f.products[i * PRODUCT_STEP..(i + 1) * PRODUCT_STEP], mut f.work, mut f.gates[i * GATES..(i + 1) * GATES])
+    }
+}
+
+/// Encodes consecutive chunks, four at a time, into `gates`. `before` is the audio just before them.
+fn encode_all(rate: Rate, wide: bool, model: [f32], before: [f32], samples: [f32], mut four: Four, mut gates: [f32]) {
+    let chunk = rate.chunk()
+    let context = rate.context()
+    let count = gates.len() / GATES
+    let done: u64 = 0
+    while done < count {
+        // A short last group leaves old audio in the other places, and their results are not used.
+        let group = std.num.min(count - done, 4)
+        for i in 0..group {
+            let at = (done + i) * chunk
+            pad(rate, if at == 0 { before } else { samples[at - context..at] }, samples[at..at + chunk], mut four.audio[i * AUDIO_STEP..(i + 1) * AUDIO_STEP])
+        }
+        four.encode(rate, wide, model)
+        for j in 0..group * GATES { gates[done * GATES + j] = four.gates[j] }
+        done += group
+    }
+}
+
+/// Adds each chunk's state-dependent part to its gates, in order, and scores it.
+fn decode_all(rate: Rate, wide: bool, model: [f32], mut gates: [f32], mut stream: [f32], mut chances: [f32]) {
+    let lstm = model[rate.lstm()..rate.output()]
+    for i in 0..chances.len() {
+        accumulate(wide, lstm, HIDDEN * 2, HIDDEN, stream[STATE_AT..CELL_AT], mut gates[i * GATES..(i + 1) * GATES])
+        chances[i] = decode(rate, model, gates[i * GATES..(i + 1) * GATES], mut stream)
+    }
+}
+
+/// The same results as `run`, sooner for long recordings. Everything that needs no LSTM state runs in parallel,
+/// one tile ahead of the part that must go in order.
+@target(os = "macos", os = "linux")
+@export("vad_run_parallel")
+pub fn run_parallel(model: [f32], mut stream: [f32], samples: [f32], mut chances: [f32]) -> u32 {
+    let count = chances.len()
+    if count <= BATCH { return run(model, mut stream, samples, mut chances) }
+    let status = check(model, 1, stream.len(), samples, count)
+    let .Some(rate) = rate_of(model) else { return status }
+    if status != OK { return status }
+    let wide = has_many_registers(stream)
+    let chunk = rate.chunk()
+    provide { std.tasks.PoolTasks } {
+        let first = std.num.min(count, TILE)
+        let gates = encode_tile(rate, wide, model, stream[0..rate.context()], samples[0..first * chunk])
+        let start: u64 = 0
+        let end = first
+        while end < count {
+            let next = std.num.min(end + TILE, count)
+            let before = samples[end * chunk - rate.context()..end * chunk]
+            let ahead = samples[end * chunk..next * chunk]
+            scope {
+                let task = fork { encode_tile(rate, wide, model, before, ahead) }
+                decode_all(rate, wide, model, mut gates, mut stream, mut chances[start..end])
+                gates = std.tasks.Task.join_ok(move task)
+            }
+            start = end
+            end = next
+        }
+        decode_all(rate, wide, model, mut gates, mut stream, mut chances[start..end])
+    }
+    keep_context(rate, samples, mut stream)
+    OK
+}
+
+/// `encode_all` on every core.
+fn encode_tile(rate: Rate, wide: bool, model: [f32], before: [f32], samples: [f32]) -> Vec<f32> needs { std.tasks.Tasks } {
+    let chunk = rate.chunk()
+    let gates = Vec.filled<f32>(samples.len() / chunk * GATES, 0.0)
+    std.tasks.par_for_chunks_mut(mut gates, BATCH * GATES) { batch, mut part =>
+        let four = Four.new()
+        let from = batch * BATCH * chunk
+        let earlier = if batch == 0 { before } else { samples[from - rate.context()..from] }
+        encode_all(rate, wide, model, earlier, samples[from..from + part.len() / GATES * chunk], mut four, mut part)
+    }
+    move gates
+}
+
+/// `score` for calls with several chunks, which it encodes four at a time.
+fn score_in_fours(rate: Rate, wide: bool, model: [f32], mut stream: [f32], samples: [f32], mut chances: [f32]) {
+    let chunk = rate.chunk()
+    let four = Four.new()
+    let gates: [f32; 16384] = [0.0; 16384]
+    let start: u64 = 0
+    while start < chances.len() {
+        let end = std.num.min(start + BATCH, chances.len())
+        let part = (end - start) * GATES
+        encode_all(rate, wide, model, stream[0..rate.context()], samples[start * chunk..end * chunk], mut four, mut gates[0..part])
+        keep_context(rate, samples[0..end * chunk], mut stream)
+        decode_all(rate, wide, model, mut gates[0..part], mut stream, mut chances[start..end])
+        start = end
+    }
+}
+
+/// Scores the next chunk of many streams, for servers. Gives each stream the same result as its own `vad_run`,
+/// in about half the time. `streams` and `samples` hold one stream and one chunk after another.
+@target(os = "macos", os = "linux")
+@export("vad_run_many")
+pub fn run_many(model: [f32], mut streams: [f32], samples: [f32], mut chances: [f32]) -> u32 {
+    let count = chances.len()
+    let status = check(model, count, streams.len(), samples, count)
+    let .Some(rate) = rate_of(model) else { return status }
+    if status != OK || count == 0 { return status }
+    let chunk = rate.chunk()
+    let wide = has_many_registers(streams)
+    let lstm = model[rate.lstm()..rate.output()]
+    let four = Four.new()
+    let s: u64 = 0
+    while s + 4 <= count {
+        for i in 0..4 {
+            let input = samples[(s + i) * chunk..(s + i + 1) * chunk]
+            let at = (s + i) * STREAM
+            pad(rate, streams[at..at + rate.context()], input, mut four.audio[i * AUDIO_STEP..(i + 1) * AUDIO_STEP])
+            keep_context(rate, input, mut streams[at..at + STREAM])
+        }
+        four.encode(rate, wide, model)
+        accumulate_four(lstm, HIDDEN * 2, HIDDEN, HIDDEN, streams[s * STREAM + STATE_AT..], STREAM, GATES, mut four.gates, GATES)
+        for i in 0..4 {
+            let at = (s + i) * STREAM
+            chances[s + i] = decode(rate, model, four.gates[i * GATES..(i + 1) * GATES], mut streams[at..at + STREAM])
+        }
+        s += 4
+    }
+    while s < count {
+        score(rate, wide, model, mut streams[s * STREAM..(s + 1) * STREAM], samples[s * chunk..(s + 1) * chunk], mut chances[s..s + 1])
+        s += 1
+    }
+    OK
+}

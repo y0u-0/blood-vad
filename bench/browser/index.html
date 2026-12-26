@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><title>Silero VAD in Blood: browser check</title>
+<script type="module">
+  const post = (path, text) => fetch(path, { method: "POST", body: text });
+  const get = async (path) => new Uint8Array(await (await fetch(path)).arrayBuffer());
+  try {
+    const { suite } = await import("/bench/suite.mjs");
+    const ort = await import("/ort.mjs");
+    const { timed, recordings } = await (await fetch("/setup")).json();
+    const lines = [];
+    const ok = await suite({ ort, timed, log: (line) => lines.push(line), model: (name) => get(`/models/${name}`), build: (name) => get(`/build/${name}`), recordings: await Promise.all(recordings.map(async (name) => [name, await get(`/audio/${name}`)])) });
+    for (const line of lines) await post("/log", line);
+    await post("/done", ok ? "0" : "1");
+  } catch (e) { await post("/log", String(e.stack ?? e)); await post("/done", "1"); }
+</script>

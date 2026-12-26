@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 112" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" role="img" aria-label="Download">
+<text x="0" y="23" font-size="16" font-weight="600" fill="#1f2328">Download</text>
+<text x="0" y="43" font-size="12" fill="#59636e">WebAssembly and one model, gzipped.</text>
+<rect x="524" y="13" width="11" height="11" rx="2" fill="#c1121f"/><text x="541" y="23" fill="#59636e">blood-vad</text><rect x="610" y="13" width="11" height="11" rx="2" fill="#afb8c1"/><text x="627" y="23" fill="#59636e">ONNX Runtime</text>
+<text x="176" y="86.5" text-anchor="end" fill="#1f2328">16 kHz</text>
+<rect x="190" y="62" width="410.0" height="18" rx="3" fill="#afb8c1"/>
+<text x="608.0" y="75.5" fill="#59636e">4.9 MB</text>
+<rect x="190" y="84" width="83.7" height="18" rx="3" fill="#c1121f"/>
+<text x="281.7" y="97.5" fill="#59636e">1 MB<tspan dx="8" font-weight="600" fill="#c1121f">5x smaller</tspan></text>
+</svg>
